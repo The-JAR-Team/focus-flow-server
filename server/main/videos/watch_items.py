@@ -1,4 +1,5 @@
 import os
+import random
 import numpy as np
 from flask import Blueprint, request, jsonify
 from typing import Optional, Dict, Any
@@ -8,6 +9,27 @@ from server.main.utils import get_authenticated_user, check_authenticated_video
 from server.main.videos.ticket import ticket_route_authenticator
 
 watch_items_bp = Blueprint('watch_items', __name__)
+
+# What a user may see of somebody else's results. The ids and the exact time are left out: they could be
+# matched with other data to find out who it was.
+SHARED_RESULT_FIELDS = ("model", "result", "video_time", "ticket", "sub_ticket")
+
+
+def hide_other_users(results_by_user, own_user_id):
+    """
+    Replaces the ids of all users but `own_user_id` with labels ("viewer-1", ...) that mean nothing outside this
+    one answer. The user's own results stay complete, under their own id.
+    """
+    others = [results for user_id, results in results_by_user.items() if user_id != own_user_id]
+    random.shuffle(others)  # They come sorted by user id.
+    hidden = {
+        f"viewer-{number}": [{field: result[field] for field in SHARED_RESULT_FIELDS} for result in results]
+        for number, results in enumerate(others, start=1)
+    }
+    if own_user_id in results_by_user:
+        # A text like the labels: jsonify cannot sort a mix of numbers and texts.
+        hidden[str(own_user_id)] = results_by_user[own_user_id]
+    return hidden
 
 
 @watch_items_bp.route('/watch/get', methods=['POST'])
@@ -30,6 +52,8 @@ def get_watch():
 def watch_get_results():
     """
     Retrieves model results for a specific YouTube video via GET request.
+    ?option=alone (default): only those of the current user, under their user id.
+    ?option=all: also those of everybody else, under labels that do not say who they are.
     (This function is from the user-provided watch_items.py)
     """
     response_payload = {"status": "failed"}
@@ -64,7 +88,7 @@ def watch_get_results():
                     final_results = {}
                     all_results = results_data.get("results_by_user", {})
                     if option == "all":
-                        final_results = all_results
+                        final_results = hide_other_users(all_results, user_id)
                     elif option == "alone":
                         final_results = {user_id: all_results[user_id]} if user_id in all_results else {}
                     response_payload = {

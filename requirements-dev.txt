@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest~=9.0
+# A temporary PostgreSQL for the tests. Those that need a database are skipped without it.
+pgserver~=0.1.4; python_version < "3.13"
