@@ -8,6 +8,11 @@ import psycopg2.extras
 
 from db.DB import DB
 
+# Login gives the same answer for an unknown email and a wrong password, so that nobody can find out who has an
+# account. This hash is checked for unknown emails, so that the time it takes does not tell either.
+WRONG_LOGIN_REASON = "Incorrect email or password."
+UNKNOWN_USER_HASH = bcrypt.hashpw(uuid.uuid4().bytes, bcrypt.gensalt()).decode('utf-8')
+
 
 def login_user(data):
     """
@@ -32,13 +37,14 @@ def login_user(data):
                 cur.execute('SELECT user_id, password, active FROM "User" WHERE email = %s', (email,))
                 result = cur.fetchone()
                 if result is None:
-                    response_dict = {"status": "failed", "reason": "Email not registered or incorrect."}
+                    bcrypt.checkpw(password.encode('utf-8'), UNKNOWN_USER_HASH.encode('utf-8'))
+                    response_dict = {"status": "failed", "reason": WRONG_LOGIN_REASON}
                     http_status_code = 401
                 else:
                     user_id, stored_password_hash, is_active = result
 
                     if not bcrypt.checkpw(password.encode('utf-8'), stored_password_hash.encode('utf-8')):
-                        response_dict = {"status": "failed", "reason": "Incorrect password."}
+                        response_dict = {"status": "failed", "reason": WRONG_LOGIN_REASON}
                         http_status_code = 401
                     elif not is_active:
                         # User's credentials are correct, but account is not active
