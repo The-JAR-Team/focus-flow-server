@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 # Insert project root directory into sys.path
@@ -19,8 +20,24 @@ from server.main.videos.ticket import tickets_bp
 from server.main.videos.videos import videos_bp
 from server.main.videos.watch_items import watch_items_bp
 
+# The sites that may use the API with a visitor's session: the live sites, and any port of this computer.
+DEFAULT_ALLOWED_ORIGINS = ['https://the-jar-team.github.io', re.compile(r'http://(localhost|127\.0\.0\.1)(:\d+)?$')]
+
+
+def get_allowed_origins():
+    """
+    Reads CORS_ALLOWED_ORIGINS: complete origins separated by commas, which replace the default ones.
+    Patterns are refused, because one that is too wide would let any site act for a signed-in user.
+    """
+    origins = [origin.strip().rstrip('/') for origin in os.getenv('CORS_ALLOWED_ORIGINS', '').split(',') if origin.strip()]
+    for origin in origins:
+        if not re.fullmatch(r'https?://[\w.-]+(:\d+)?', origin):
+            raise ValueError(f'CORS_ALLOWED_ORIGINS: "{origin}" is not an origin like https://example.com')
+    return origins or DEFAULT_ALLOWED_ORIGINS
+
+
 app = Flask(__name__)
-CORS(app, supports_credentials=True)
+CORS(app, origins=get_allowed_origins(), supports_credentials=True)
 
 
 # --- Blueprint Registration ---
