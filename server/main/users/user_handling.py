@@ -159,7 +159,7 @@ def confirm_email_endpoint():
     Returns an HTML page indicating success or failure, with a redirect timer.
     """
     passcode = request.args.get('passcode')
-    site_login_url = os.getenv('SITE_LOGIN_URL', 'http://localhost:3000/')
+    site_login_url = os.getenv('SITE_LOGIN_URL', 'https://the-jar-team.github.io/focus-flow-client/')
 
     # Enhanced HTML and CSS for a more modern look
     html_response_template = """

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://focusflow.art/focus-flow-client/"><strong>Live Site</strong></a> ·
+  <a href="https://the-jar-team.github.io/focus-flow-client/"><strong>Live Site</strong></a> ·
   <a href="https://github.com/The-JAR-Team/focus-flow-client"><strong>Client Repo</strong></a> ·
   <a href="https://github.com/The-JAR-Team/focus-flow-models"><strong>Models Repo</strong></a>
 </p>
@@ -51,7 +51,7 @@ The entire FocusFlow application (client, server, and database) can be run using
 Follow these instructions to run the server locally for development.
 
 ### **1. Prerequisites**
-- Python 3.9+
+- Python 3.10 to 3.12
 - Docker
 - Google Gemini API Key
 - Google Account "App Password"
@@ -91,9 +91,13 @@ GEMINI_API_KEY="your_gemini_api_key_here"
 MODE=norm
 GMAIL_SENDER_EMAIL="your_gmail_address@gmail.com"
 GMAIL_APP_PASSWORD="your_gmail_app_password"
+# Public address of this server: confirmation emails link to it
 APP_CONFIRMATION_URL_BASE=http://localhost:5000
 APP_CONFIRMATION_ENDPOINT=/api/confirm_email
-SITE_LOGIN_URL= # URL to your frontend login page
+# Optional: where people go after confirming their email (default: the live site)
+# SITE_LOGIN_URL=http://localhost:5173/focus-flow-client/
+# Optional: the only sites that may use the API (default: https://the-jar-team.github.io and localhost)
+# CORS_ALLOWED_ORIGINS=https://the-jar-team.github.io,http://localhost:5173
 PROXY_HTTP=http://<proxy_address>:<proxy_port>
 PROXY_HTTPS=https://<proxy_address>:<proxy_port>
 ```
@@ -103,6 +107,13 @@ PROXY_HTTPS=https://<proxy_address>:<proxy_port>
 flask run
 ```
 The server is now live at `http://127.0.0.1:5000`.
+
+### **7. Run the Tests**
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+The tests start a temporary PostgreSQL of their own. They never use the database in `.env`.
 
 ---
 
@@ -164,5 +175,5 @@ A comprehensive list of API endpoints available on the server. All endpoints are
 | :--- | :--- | :--- |
 | `POST` | `/ticket/next` | Get a server ticket to start a watch session. |
 | `POST` | `/watch/log_watch_batch` | Submit a batch of client-side engagement data to the server. |
-| `GET`  | `/watch/get_results` | Retrieve engagement results for a completed session. |
+| `GET`  | `/watch/get_results` | Retrieve engagement results for a video. `option=all` adds those of other viewers, without saying who they are. |
 | `GET`  | `/watch/results/user/{user_id}` | Get all watch results for a specific user. |
