@@ -1,6 +1,7 @@
-import sqlparse
+import re
+
 import psycopg2
-from sqlparse.tokens import DML
+from psycopg2 import errorcodes
 from tabulate import tabulate
 from flask import Blueprint, request, jsonify
 from db.DB import DB
@@ -9,33 +10,43 @@ from server.main.utils import get_authenticated_user
 debug_bp = Blueprint('debug_bp', __name__)
 
 
-def is_select_query(parsed):
+# The admin site puts this in front of a query that must not change anything.
+READ_ONLY_PREFIX = re.compile(r'\s*SET\s+TRANSACTION\s+READ\s+ONLY\s*;', re.IGNORECASE)
+
+# How the database refuses a statement that is not a single, reading one.
+READ_ONLY_REFUSALS = (errorcodes.READ_ONLY_SQL_TRANSACTION, errorcodes.INVALID_CURSOR_DEFINITION)
+READ_ONLY_HINT = ('Without "allow_changes": true, a query must be one statement that only reads '
+                  '(SELECT, WITH, VALUES, SHOW or EXPLAIN).')
+
+
+def run_read_only(cursor, query):
     """
-    Checks if the parsed SQL query is a single SELECT statement.
+    Runs one statement that cannot change anything. Returns (headers, rows).
 
-    Parameters:
-    - parsed (list): Parsed SQL statements.
-
-    Returns:
-    - bool: True if it's a single SELECT statement, False otherwise.
+    The database enforces this, not a look at the text of the query. The transaction is read-only, and the query
+    is handed over as a value and opened as a cursor. PostgreSQL opens a cursor only for a single statement that
+    returns rows, so "COMMIT; DELETE ..." cannot leave the read-only transaction.
     """
-    if len(parsed) != 1:
-        return False  # Only single statements are allowed
+    cursor.execute('SET TRANSACTION READ ONLY')
+    cursor.execute("SELECT set_config('focusflow.debug_query', %s, true)", (READ_ONLY_PREFIX.sub('', query, count=1),))
+    cursor.execute("""
+        DO $$
+        DECLARE result refcursor := 'debug_result';
+        BEGIN OPEN result FOR EXECUTE current_setting('focusflow.debug_query'); END
+        $$""")
+    cursor.execute('FETCH ALL FROM debug_result')
+    headers, rows = [desc[0] for desc in cursor.description], cursor.fetchall()
+    # Undoes settings the query may have changed: the connection goes back to the pool.
+    cursor.connection.rollback()
+    return headers, rows
 
-    stmt = parsed[0]
-    if not stmt.tokens:
-        return False  # Empty query
 
-    # Find the first meaningful token
-    first_token = stmt.token_first(skip_cm=True)
-    if not first_token:
-        return False
-
-    # Check if the first token is a DML statement and is SELECT
-    if first_token.ttype is DML and first_token.value.upper() == 'SELECT':
-        return True
-
-    return False
+def run_with_changes(cursor, query):
+    """Runs any SQL. Returns (headers, rows) of the last statement."""
+    cursor.execute(query)
+    if cursor.description is None:
+        return ['Status'], [['Execution successful, no results returned.']]
+    return [desc[0] for desc in cursor.description], cursor.fetchall()
 
 
 def format_as_aligned_table(headers, rows, tablefmt='grid'):
@@ -53,14 +64,16 @@ def execute_sql():
 
     JSON Payload:
     {
-      "query": "SELECT * FROM some_table LIMIT 10"
+      "query": "SELECT * FROM some_table LIMIT 10",
+      "allow_changes": false   // optional; only true lets the query change data
     }
 
     Query parameters:
       ?type=html | string_table | data
       Defaults to 'html'.
 
-    Only single SELECT statements are allowed, for safety reasons.
+    Without "allow_changes": true, only a single statement that reads is accepted, and the database refuses
+    every change.
     """
 
     auth_resp, user_id, auth_status = get_authenticated_user(min_permission=2)
@@ -82,20 +95,15 @@ def execute_sql():
         if type_param not in ['html', 'string_table', 'data']:
             return jsonify({"error": "Invalid type parameter. Allowed values are 'html', 'string_table', 'data'."}), 400
 
-        # Execute the query using your PostgreSQL DB class
-        with DB.get_cursor() as cursor:
-            cursor.execute(sql_query)
-            try:
-                # Fetch all results
-                rows = cursor.fetchall()
-                headers = [desc[0] for desc in cursor.description]  # Extract column names
-            except psycopg2.ProgrammingError as e:
-                if "no results to fetch" in str(e):
-                    headers = ['Status']
-                    rows = [['Execution successful, no results returned.']]
-                    pass
-                else:
-                    raise
+        allow_changes = data.get("allow_changes") is True
+        run = run_with_changes if allow_changes else run_read_only
+        try:
+            with DB.get_cursor() as cursor:
+                headers, rows = run(cursor, sql_query)
+        except psycopg2.Error as e:
+            if not allow_changes and e.pgcode in READ_ONLY_REFUSALS:
+                return jsonify({"error": f"{e.diag.message_primary}. {READ_ONLY_HINT}"}), 400
+            raise
 
         # Format and return the results based on 'type' parameter
         if type_param == 'html':
